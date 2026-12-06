@@ -1,8 +1,11 @@
 import streamlit as st
+import streamlit.components.v1 as components
+import re
 import time
 import os
-import groq
-from agents import build_reader_agent, build_search_agent, writer_chain, critic_chain
+import openai
+from pipeline import run_research_pipeline
+from pdf_export import build_pdf
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -280,19 +283,97 @@ div[data-testid="stFormSubmitButton"] > button:active {
 }
 
 /* ── Report & feedback panels ── */
-.report-panel {
-    background: rgba(255,255,255,0.025);
-    border: 1px solid rgba(255,140,50,0.2);
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,140,50,0.28);
+    border-left: 4px solid #ff8c32;
     border-radius: 16px;
-    padding: 2rem 2.5rem;
+    padding: 2rem 2.4rem;
     margin-top: 1rem;
+    margin-bottom: 1.2rem;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
 }
-.feedback-panel {
-    background: rgba(255,255,255,0.025);
-    border: 1px solid rgba(80,200,120,0.2);
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(80,200,120,0.28);
+    border-left: 4px solid #50c878;
     border-radius: 16px;
-    padding: 2rem 2.5rem;
+    padding: 2rem 2.4rem;
     margin-top: 1rem;
+    margin-bottom: 1.2rem;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) h1,
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) h2,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) h1,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) h2 {
+    color: #fff6ec;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    padding-bottom: 0.45rem;
+    margin-top: 1.4rem;
+    margin-bottom: 0.8rem;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) h3,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) h3 {
+    color: #ffb36b;
+    margin-top: 1.1rem;
+    margin-bottom: 0.5rem;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) p,
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) li,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) p,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) li {
+    color: #e2ddd5;
+    line-height: 1.78;
+    font-size: 0.98rem;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) strong,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) strong {
+    color: #ffffff;
+    font-weight: 600;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) code,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) code {
+    background: rgba(255,140,50,0.14);
+    color: #ffb870;
+    padding: 0.15rem 0.4rem;
+    border-radius: 5px;
+    font-size: 0.88em;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) blockquote,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) blockquote {
+    border-left: 3px solid #ff8c32;
+    background: rgba(255,140,50,0.06);
+    padding: 0.6rem 1rem;
+    border-radius: 0 8px 8px 0;
+    color: #dfd9cf;
+    margin: 0.9rem 0;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) a,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) a {
+    color: #ff9d4d;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) table,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) th,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) th {
+    background: rgba(255,140,50,0.12);
+    color: #fff6ec;
+    text-align: left;
+    padding: 0.6rem 0.8rem;
+    border: 1px solid rgba(255,255,255,0.1);
+}
+div[data-testid="stVerticalBlock"]:has(> div .report-panel-marker) td,
+div[data-testid="stVerticalBlock"]:has(> div .feedback-panel-marker) td {
+    padding: 0.55rem 0.8rem;
+    border: 1px solid rgba(255,255,255,0.08);
+    color: #dcd6cc;
 }
 .panel-label {
     font-family: 'DM Mono', monospace;
@@ -405,11 +486,19 @@ with col_input:
     """, unsafe_allow_html=True)
     chip_cols = st.columns(3)
     examples = ["LLM agents 2025", "CRISPR gene editing", "Fusion energy progress"]
+
+    def _set_topic(value: str):
+        st.session_state.topic_input = value
+
     for i, ex in enumerate(examples):
         with chip_cols[i]:
-            if st.button(ex, key=f"chip_{i}", use_container_width=True):
-                st.session_state.topic_input = ex
-                st.rerun()
+            st.button(
+                ex,
+                key=f"chip_{i}",
+                use_container_width=True,
+                on_click=_set_topic,
+                args=(ex,),
+            )
 
 with col_pipeline:
     st.markdown('<div class="section-heading">Pipeline</div>', unsafe_allow_html=True)
@@ -454,87 +543,104 @@ if st.session_state.running and not st.session_state.done:
     try:
         results = {}
         topic_val = st.session_state.get("active_topic") or st.session_state.get("topic_input", "")
+        progress_steps = []
+        progress_state = {"writer_count": 0}
+        progress_placeholder = st.empty()
 
-        # ── Step 1: Search ──
-        with st.spinner("🔍  Search Agent is working…"):
-            search_agent = build_search_agent()
-            sr = search_agent.invoke({
-                "messages": [("user", f"Find recent, reliable and detailed information about: {topic_val}")]
-            })
-            results["search"] = sr["messages"][-1].content
-            st.session_state.results = dict(results)
-        st.rerun() if False else None   # keep inline for now
-
-        # ── Step 2: Reader ──
-        with st.spinner("📄  Reader Agent is scraping top resources…"):
-            reader_agent = build_reader_agent()
-            rr = reader_agent.invoke({
-                "messages": [("user",
-                    f"Based on the following search results about '{topic_val}', "
-                    f"pick the most relevant URL and scrape it for deeper content.\n\n"
-                    f"Search Results:\n{results['search'][:800]}"
-                )]
-            })
-            results["reader"] = rr["messages"][-1].content
+        def on_progress(stage: str, payload):
+            results[stage] = payload
+            if stage == "writer":
+                progress_state["writer_count"] += 1
+                label = "Draft" if progress_state["writer_count"] == 1 else f"Revision {progress_state['writer_count'] - 1}"
+                progress_steps.append(label)
+            elif stage == "critic":
+                score = payload.get("score", "?") if isinstance(payload, dict) else "?"
+                progress_steps.append(f"Critic {score}/10")
+            if progress_steps:
+                progress_placeholder.info("🔄 **Progress:** " + " → ".join(progress_steps))
             st.session_state.results = dict(results)
 
-        # ── Step 3: Writer ──
-        with st.spinner("✍️  Writer is drafting the report…"):
-            research_combined = (
-                f"SEARCH RESULTS:\n{results['search']}\n\n"
-                f"DETAILED SCRAPED CONTENT:\n{results['reader']}"
+        with st.spinner("🔬  Running research pipeline…"):
+            pipeline_output = run_research_pipeline(
+                topic_val,
+                on_progress=on_progress,
+                max_iterations=2,
+                threshold=7.5,
             )
-            results["writer"] = writer_chain.invoke({
-                "topic": topic_val,
-                "research": research_combined
-            })
-            st.session_state.results = dict(results)
 
-        # ── Step 4: Critic ──
-        with st.spinner("🧐  Critic is reviewing the report…"):
-            results["critic"] = critic_chain.invoke({
-                "report": results["writer"]
-            })
-            st.session_state.results = dict(results)
-
+        st.session_state.results = {
+            "search": pipeline_output["search_results"],
+            "reader": pipeline_output["scraped_content"],
+            "writer": pipeline_output["final_report"],
+            "final_report": pipeline_output["final_report"],
+            "critic": pipeline_output["critiques"][-1] if pipeline_output["critiques"] else "",
+            "critiques": pipeline_output["critiques"],
+            "scores": pipeline_output["scores"],
+            "final_score": pipeline_output["final_score"],
+            "stop_reason": pipeline_output["stop_reason"],
+            "progress_trail": " → ".join(progress_steps),
+        }
         st.session_state.running = False
         st.session_state.done = True
         st.rerun()
 
-    except groq.NotFoundError as e:
+    except openai.NotFoundError as e:
         st.session_state.running = False
         st.session_state.done = False
-        configured_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+        configured_model = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat")
         st.error(
-            f"❌ **Groq Model Not Found (Error 404)**\n\n"
-            f"The model `{configured_model}` does not exist or your Groq API key does not have access to it.\n\n"
+            f"❌ **OpenRouter Model Not Found (Error 404)**\n\n"
+            f"The model `{configured_model}` does not exist or your OpenRouter API key does not have access to it.\n\n"
             f"**Error Details:**\n`{e}`\n\n"
             f"💡 **How to Fix:**\n"
-            f"Update the `GROQ_MODEL` setting in your `.env` file to a supported Groq chat model (e.g. `openai/gpt-oss-20b`), then restart the application."
+            f"Update the `OPENROUTER_MODEL` setting in your `.env` file to a supported OpenRouter model (e.g. `deepseek/deepseek-chat`), then restart the application."
         )
-    except groq.GroqError as e:
+    except openai.OpenAIError as e:
         st.session_state.running = False
         st.session_state.done = False
         st.error(
-            f"❌ **Groq API Error**\n\n"
+            f"❌ **OpenRouter API Error**\n\n"
             f"**Details:** `{e}`\n\n"
-            f"💡 **How to Fix:** Please verify your `GROQ_API_KEY` in `.env` and check your Groq API limits."
+            f"💡 **How to Fix:** Please verify your `OPENROUTER_API_KEY` in `.env` and check your OpenRouter API limits."
         )
     except Exception as e:
         st.session_state.running = False
         st.session_state.done = False
         err_msg = str(e)
         if "model_not_found" in err_msg or "does not exist or you do not have access" in err_msg:
-            configured_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+            configured_model = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat")
             st.error(
-                f"❌ **Groq Model Not Found (Error 404)**\n\n"
-                f"The model `{configured_model}` does not exist or your Groq API key does not have access to it.\n\n"
+                f"❌ **OpenRouter Model Not Found (Error 404)**\n\n"
+                f"The model `{configured_model}` does not exist or your OpenRouter API key does not have access to it.\n\n"
                 f"**Error Details:**\n`{err_msg}`\n\n"
                 f"💡 **How to Fix:**\n"
-                f"Update `GROQ_MODEL` in your `.env` file to a supported Groq model (e.g. `openai/gpt-oss-20b`)."
+                f"Update `OPENROUTER_MODEL` in your `.env` file to a supported OpenRouter model (e.g. `deepseek/deepseek-chat`)."
             )
         else:
             st.error(f"❌ **Pipeline Execution Error**: {err_msg}")
+
+
+def _render_report_with_mermaid(markdown_text: str):
+    """Render Markdown report, converting ```mermaid blocks into live Mermaid diagrams."""
+    parts = re.split(r"(```mermaid\s*\n.*?```)", markdown_text or "", flags=re.DOTALL | re.IGNORECASE)
+    for part in parts:
+        if not part:
+            continue
+        match = re.match(r"^```mermaid\s*\n(.*?)```$", part.strip(), flags=re.DOTALL | re.IGNORECASE)
+        if match:
+            diagram_code = match.group(1).strip()
+            html = f"""
+            <div style="background:#141720;border:1px solid rgba(255,140,50,0.22);border-radius:12px;padding:16px;overflow-x:auto;">
+                <pre class="mermaid" style="margin:0;text-align:center;">{diagram_code}</pre>
+            </div>
+            <script type="module">
+                import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+                mermaid.initialize({{ startOnLoad: true, theme: 'dark' }});
+            </script>
+            """
+            components.html(html, height=420, scrolling=True)
+        else:
+            st.markdown(part)
 
 
 # ── Results display ───────────────────────────────────────────────────────────
@@ -543,6 +649,23 @@ r = st.session_state.results
 if r:
     st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
     st.markdown('<div class="section-heading">Results</div>', unsafe_allow_html=True)
+
+    score_trail = " → ".join(str(s) for s in r.get("scores", [])) or r.get("progress_trail", "")
+    final_score = r.get("final_score")
+    stop_reason = r.get("stop_reason")
+
+    if stop_reason == "threshold_met":
+        st.success(
+            f"✅ **Quality threshold met!** Critic Score: **{final_score}/10** | "
+            f"Score trail: **{score_trail}**. No further improvement was needed."
+        )
+    elif stop_reason == "max_iterations_reached":
+        st.warning(
+            f"⚠️ **Maximum 2 improvement rounds reached.** Best score: **{final_score}/10** | "
+            f"Score trail: **{score_trail}**"
+        )
+    elif r.get("progress_trail"):
+        st.info(f"🔄 **Iteration Progress:** {r['progress_trail']}")
 
     # Raw outputs in expanders
     if "search" in r:
@@ -556,30 +679,95 @@ if r:
                         f'<div class="result-content">{r["reader"]}</div></div>', unsafe_allow_html=True)
 
     # Final report
-    if "writer" in r:
-        st.markdown("""
-        <div class="report-panel">
-            <div class="panel-label orange">📝 Final Research Report</div>
-        """, unsafe_allow_html=True)
-        st.markdown(r["writer"])   # render markdown natively
-        st.markdown("</div>", unsafe_allow_html=True)
+    final_report = r.get("final_report") or r.get("writer")
+    if final_report:
+        with st.container():
+            st.markdown(
+                '<div class="report-panel-marker"></div>'
+                '<div class="panel-label orange">📝 Final Research Report</div>',
+                unsafe_allow_html=True,
+            )
+            _render_report_with_mermaid(final_report)
 
         # Download
-        st.download_button(
-            label="⬇  Download Report (.md)",
-            data=r["writer"],
-            file_name=f"research_report_{int(time.time())}.md",
-            mime="text/markdown",
-        )
+        col_pdf, col_md = st.columns(2)
+        timestamp_str = int(time.time())
+        with col_md:
+            st.download_button(
+                label="Download Report (.md)",
+                data=final_report,
+                file_name=f"research_report_{timestamp_str}.md",
+                mime="text/markdown",
+            )
+        with col_pdf:
+            report_title = st.session_state.get("active_topic") or st.session_state.get("topic_input", "Research Report")
+            pdf_cache_key = (report_title, r.get("final_score"), hash(final_report))
+            try:
+                if st.session_state.get("pdf_cache_key") != pdf_cache_key:
+                    st.session_state.pdf_bytes = build_pdf(
+                        report_md=final_report,
+                        title=report_title,
+                        score=r.get("final_score"),
+                    )
+                    st.session_state.pdf_cache_key = pdf_cache_key
+                st.download_button(
+                    label="Download Report (.pdf)",
+                    data=st.session_state.pdf_bytes,
+                    file_name=f"research_report_{timestamp_str}.pdf",
+                    mime="application/pdf",
+                )
+            except Exception as pdf_err:
+                st.warning(f"⚠️ Could not generate PDF: {pdf_err}")
+
+    # Critic rounds history
+    if r.get("critiques"):
+        with st.expander("🔁 Critic Rounds", expanded=False):
+            for idx, c in enumerate(r["critiques"], start=1):
+                if isinstance(c, dict):
+                    st.markdown(f"**Round {idx} — Score: `{c.get('score', 'N/A')}/10`**")
+                    must_fix = c.get("must_fix", [])
+                    if must_fix:
+                        for item in must_fix:
+                            st.markdown(f"- **{item.get('section', '')}**: {item.get('problem', '')} → *Fix:* {item.get('fix', '')}")
+                    else:
+                        st.markdown("- No `must_fix` items.")
+                else:
+                    st.markdown(f"**Round {idx}:** {c}")
 
     # Critic feedback
     if "critic" in r:
-        st.markdown("""
-        <div class="feedback-panel">
-            <div class="panel-label green">🧐 Critic Feedback</div>
-        """, unsafe_allow_html=True)
-        st.markdown(r["critic"])
-        st.markdown("</div>", unsafe_allow_html=True)
+        with st.container():
+            st.markdown(
+                '<div class="feedback-panel-marker"></div>'
+                '<div class="panel-label green">🧐 Critic Feedback</div>',
+                unsafe_allow_html=True,
+            )
+            critic_val = r["critic"]
+            if isinstance(critic_val, dict):
+                st.markdown(f"**Score:** `{critic_val.get('score', 'N/A')}/10` — {critic_val.get('verdict', '')}")
+                criteria = critic_val.get("criteria", {})
+                if criteria:
+                    cols = st.columns(len(criteria))
+                    for col, (k, v) in zip(cols, criteria.items()):
+                        col.metric(k.replace("_", " ").title(), f"{v}/10")
+                if critic_val.get("must_fix"):
+                    st.markdown("**Must Fix:**")
+                    for item in critic_val["must_fix"]:
+                        st.markdown(f"- **{item.get('section', '')}**: {item.get('problem', '')} → *Fix:* {item.get('fix', '')}")
+                if critic_val.get("missing_content"):
+                    st.markdown("**Missing Content:**")
+                    for item in critic_val["missing_content"]:
+                        st.markdown(f"- {item}")
+                if critic_val.get("irrelevant_content"):
+                    st.markdown("**Irrelevant Content:**")
+                    for item in critic_val["irrelevant_content"]:
+                        st.markdown(f"- {item}")
+                if critic_val.get("diagram_feedback"):
+                    st.markdown("**Diagram Feedback:**")
+                    for item in critic_val["diagram_feedback"]:
+                        st.markdown(f"- {item}")
+            else:
+                st.markdown(critic_val)
 
 
 # ── Footer ────────────────────────────────────────────────────────────────────
