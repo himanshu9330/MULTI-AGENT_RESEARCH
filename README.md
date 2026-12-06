@@ -62,6 +62,17 @@ Every agent runs on a Large Language Model (LLM) hosted on **Groq's LPU Inferenc
 
 ---
 
+### Recent Upgrades & Workflow Changes
+
+- **OpenRouter LLM Integration (`agents.py`)**: Replaced `ChatGroq` with `ChatOpenAI` configured for `https://openrouter.ai/api/v1` using `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` (supporting DeepSeek and free-tier OpenRouter models).
+- **Multi-Query Search & Top-3 Scraping (`tools.py`, `pipeline.py`)**: Runs 3 Tavily queries (`"<topic>"`, `"<topic> latest developments"`, `"<topic> challenges and limitations"`), deduplicates URLs, scrapes the top 3 distinct URLs (up to `8000` chars each, stripping `nav`, `footer`, `aside`, `header`), and trims combined research evenly to `18000` chars.
+- **Grounded 1200+ Word Writer & Mermaid Diagrams (`agents.py`, `app.py`)**: Enforces strict factual grounding, a 10-section Markdown structure, and at least 2 Mermaid diagrams (`flowchart TD`, `sequenceDiagram`, etc.) rendered live in Streamlit via `mermaid.js`.
+- **Strict JSON Critic & Reviser Loop (`agents.py`, `pipeline.py`)**: `critic_chain` outputs structured JSON (`score`, `criteria`, `must_fix`, `irrelevant_content`, `missing_content`, `diagram_feedback`) with hard score caps (`7.0`) if `< 1200` words or `< 2` valid diagrams. `reviser_chain` refines the report up to 2 times until `score >= 7.5` (`threshold_met` vs. `max_iterations_reached`), returning the best-scoring version.
+- **Mermaid Sanitization, Validation & Repair (`pipeline.py`)**: `sanitize_mermaid()` cleans common LLM syntax issues, `validate_mermaid()` checks rendering via `mermaid.ink`, and `_fix_or_drop_broken_diagrams()` attempts up to 2 targeted LLM fixes before dropping broken diagrams.
+- **PDF Export (`pdf_export.py`, `app.py`)**: `build_pdf()` uses ReportLab to render headings, lists, tables, clickable links, and `mermaid.ink` PNG diagrams with a plain-text fallback, cached in `st.session_state` alongside `.md` download.
+
+---
+
 ## Problem Statement & Motivation
 
 ### The Problem
@@ -120,9 +131,19 @@ Rather than using a single monolithic LLM prompt to "research and write about X,
 
 ## Demo & Screenshots
 
-> **Note:** Screenshots are not currently included in the repository. To see the application in action, run it locally following the [Installation & Setup](#installation--setup) instructions.
->
-> **Expected UI:** A dark-themed page with an orange accent color, centered "ResearchMind" hero heading, a topic input form on the left, pipeline status cards on the right, and results displayed below after execution.
+### Web Application UI
+
+![ResearchMind Web UI](assets/ui-screenshot.png)
+
+### Sample Output PDF (`AI in corporate job` — Score: `8.2/10`)
+
+The generated 5-page PDF (`build_pdf` in `pdf_export.py`) includes:
+- **Header & Metadata**: Title (`AI in corporate job`), generation timestamp, and critic score (`Score: 8.2/10`).
+- **Structured Sections**: Executive Summary, Introduction and Background, Key Findings (5+ numbered points with inline source URLs), Detailed Analysis, Diagrams, Challenges and Limitations, Future Outlook, Conclusion, and Sources.
+- **Embedded Mermaid Diagrams** (rendered to PNG via `mermaid.ink`):
+  - *Flowchart: AI Automation* (`HR Professional -> AI -> Automated Tasks -> Strategic Tasks -> Business Goals`)
+  - *Sequence Diagram: AI Recruitment* (`Human Resources`, `Artificial Intelligence`, `Candidate`)
+  - *Flowchart: AI Decision-Making* (`Data Input -> AI Algorithm -> Decision Output -> Human Review -> Final Decision`)
 
 ---
 
