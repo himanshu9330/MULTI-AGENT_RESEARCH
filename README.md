@@ -183,33 +183,35 @@ The generated 5-page PDF (`build_pdf` in `pdf_export.py`) includes:
 ```mermaid
 flowchart TD
     U["👤 User"] -->|enters topic| UI["🖥️ Streamlit UI<br/>(app.py)"]
-    U -->|enters topic| CLI["⌨️ CLI Pipeline<br/>(pipeline.py)"]
+    U -->|enters topic| CLI["⌨️ CLI / Pipeline<br/>(pipeline.py)"]
 
-    UI --> AF["🏗️ Agent Factory<br/>(agents.py)"]
-    CLI --> AF
+    UI -->|calls| PL["⚙️ run_research_pipeline<br/>(pipeline.py)"]
+    CLI -->|calls| PL
 
-    AF -->|creates| SA["🔍 Search Agent"]
-    AF -->|creates| RA["📄 Reader Agent"]
-    AF -->|creates| WC["✍️ Writer Chain"]
-    AF -->|creates| CC["🧐 Critic Chain"]
-
-    SA -->|uses tool| T1["🌐 web_search<br/>(tools.py)"]
+    PL -->|3 queries + dedup| T1["🌐 web_search<br/>(tools.py)"]
+    PL -->|top 3 URLs| RA["📄 Reader Agent<br/>(agents.py)"]
     RA -->|uses tool| T2["🔗 scrape_url<br/>(tools.py)"]
-    WC -->|LLM call| LLM["🤖 Groq LPU<br/>(ChatGroq)"]
+    PL -->|1200+ words + Mermaid| WC["✍️ Writer Chain"]
+    PL -->|JSON score + must_fix| CC["🧐 Critic Chain"]
+    CC -->|score < 7.5 & rev < 2| RC["🛠️ Reviser Chain"]
+    RC -->|revised report| CC
+    PL -->|PNG validation| MINK["📊 mermaid.ink"]
+    UI -->|ReportLab PDF| PDF["📄 pdf_export.py"]
+
+    WC -->|LLM call| LLM["🤖 OpenRouter<br/>(ChatOpenAI)"]
     CC -->|LLM call| LLM
-    SA -->|LLM reasoning| LLM
+    RC -->|LLM call| LLM
     RA -->|LLM reasoning| LLM
 
     T1 -->|API call| TAV["☁️ Tavily Search API"]
     T2 -->|HTTP GET| WEB["🌍 Target Web Pages"]
-
-    LLM -->|inference| GROQ["☁️ Groq Cloud API"]
+    LLM -->|inference| OR["☁️ OpenRouter API"]
 
     style U fill:#1a1a2e,stroke:#ff8c32,color:#f0ebe0
     style UI fill:#0a0a1a,stroke:#ff8c32,color:#f0ebe0
-    style CLI fill:#0a0a1a,stroke:#ff8c32,color:#f0ebe0
+    style PL fill:#0a0a1a,stroke:#ff8c32,color:#f0ebe0
     style LLM fill:#1a0a0a,stroke:#ff5a1a,color:#f0ebe0
-    style GROQ fill:#2a1a0a,stroke:#ff5a1a,color:#f0ebe0
+    style OR fill:#2a1a0a,stroke:#ff5a1a,color:#f0ebe0
     style TAV fill:#0a1a2a,stroke:#4A90D9,color:#f0ebe0
 ```
 
